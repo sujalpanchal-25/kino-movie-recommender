@@ -107,6 +107,8 @@
   const catalogExactMap = new Map();
   const catalogFoldMap = new Map();
   const catalogCompactMap = new Map();
+  const catalogDedupMap = new Map();
+  const catalogDedupCompactMap = new Map();
   const catalogEntries = [];
 
   const wikiPending = new Map();
@@ -231,6 +233,39 @@
     return foldTitle(text).replace(/\s+/g, "");
   }
 
+  function dedupFold(text) {
+    return foldTitle(text).replace(/(.)\1+/g, "$1");
+  }
+
+  function editDistance(a, b, maxDist = 2) {
+    const m = a.length;
+    const n = b.length;
+    if (Math.abs(m - n) > maxDist) return maxDist + 1;
+    let prev = new Array(n + 1);
+    let curr = new Array(n + 1);
+    for (let j = 0; j <= n; j++) prev[j] = j;
+    for (let i = 1; i <= m; i++) {
+      curr[0] = i;
+      let rowMin = curr[0];
+      const ca = a.charCodeAt(i - 1);
+      for (let j = 1; j <= n; j++) {
+        const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
+        const val = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+        curr[j] = val;
+        if (val < rowMin) rowMin = val;
+      }
+      if (rowMin > maxDist) return maxDist + 1;
+      const tmp = prev;
+      prev = curr;
+      curr = tmp;
+    }
+    return prev[n];
+  }
+
+  function extractDigits(text) {
+    return (String(text || "").match(/\d+/g) || []).join(",");
+  }
+
   function indexTitles(titles, priorityFront = false) {
     if (!Array.isArray(titles)) return;
     for (const raw of titles) {
@@ -242,16 +277,27 @@
       const exactKey = title.replace(/\s+/g, " ").toLowerCase();
       const folded = foldTitle(title);
       const compact = folded.replace(/\s+/g, "");
+      const dedup = folded.replace(/(.)\1+/g, "$1");
+      const dedupCompact = dedup.replace(/\s+/g, "");
+      const dedupWords = dedup ? dedup.split(" ") : [];
 
       if (!catalogExactMap.has(exactKey)) catalogExactMap.set(exactKey, title);
       if (folded && !catalogFoldMap.has(folded)) catalogFoldMap.set(folded, title);
       if (compact.length >= 3 && !catalogCompactMap.has(compact)) catalogCompactMap.set(compact, title);
+      if (dedup && !catalogDedupMap.has(dedup)) catalogDedupMap.set(dedup, title);
+      if (dedupCompact.length >= 3 && !catalogDedupCompactMap.has(dedupCompact)) {
+        catalogDedupCompactMap.set(dedupCompact, title);
+      }
 
       const entry = {
         title,
         lower: title.toLowerCase(),
         folded,
         compact,
+        dedup,
+        dedupCompact,
+        dedupWords,
+        digits: extractDigits(folded),
         order: priorityFront ? -1 : catalogEntries.length,
       };
       if (priorityFront) {
@@ -262,16 +308,20 @@
     }
   }
 
-  function findCatalogSuggestions(rawQuery, limit = 10) {
+  function findCatalogSuggestions(rawQuery, limit = 10, includeTypoFallback = true) {
     const raw = String(rawQuery || "").trim();
     if (!raw) return [];
 
     const qLower = raw.toLowerCase();
     const qFold = foldTitle(raw);
     const qCompact = qFold.replace(/\s+/g, "");
+    const qDedup = qFold.replace(/(.)\1+/g, "$1");
+    const qDedupCompact = qDedup.replace(/\s+/g, "");
     if (!qFold && !qLower) return [];
 
     const scored = [];
+    const seenTitles = new Set();
+
     for (let i = 0; i < catalogEntries.length; i++) {
       const item = catalogEntries[i];
       let tier = -1;
@@ -298,15 +348,49 @@
         (qCompact.length >= 3 && item.compact.includes(qCompact))
       ) {
         tier = 3;
+      } else if (
+        qDedup.length >= 3 &&
+        (item.dedup === qDedup ||
+          item.dedup.startsWith(qDedup) ||
+          item.dedup.startsWith(`the ${qDedup}`) ||
+          item.dedup.includes(` ${qDedup}`) ||
+          item.dedupCompact.includes(qDedupCompact))
+      ) {
+        tier = 4;
       }
 
       if (tier === -1) continue;
 
+      seenTitles.add(item.title);
       const isCustom = state.addedMovies[item.title] ? 0 : 1;
-      scored.push({ title: item.title, tier, isCustom, idx: i });
+      scored.push({ title: item.title, tier, dist: 0, isCustom, idx: i });
     }
 
-    scored.sort((a, b) => a.tier - b.tier || a.isCustom - b.isCustom || a.idx - b.idx);
+    // Typo tolerance (Tier 5) when direct/phonetic matches are scarce
+    if (includeTypoFallback && scored.length < limit && qDedupCompact.length >= 4) {
+      const maxDist = qDedupCompact.length >= 6 ? 2 : 1;
+      const qWords = qDedup.split(" ").filter((w) => w.length >= 4);
+      for (let i = 0; i < catalogEntries.length; i++) {
+        const item = catalogEntries[i];
+        if (seenTitles.has(item.title)) continue;
+
+        let best = editDistance(qDedupCompact, item.dedupCompact, maxDist);
+        if (best > maxDist && qWords.length === 1) {
+          for (const w of item.dedupWords) {
+            if (w.length < 4) continue;
+            const d = editDistance(qWords[0], w, maxDist);
+            if (d < best) best = d;
+            if (best === 0) break;
+          }
+        }
+        if (best <= maxDist) {
+          const isCustom = state.addedMovies[item.title] ? 0 : 1;
+          scored.push({ title: item.title, tier: 5, dist: best, isCustom, idx: i });
+        }
+      }
+    }
+
+    scored.sort((a, b) => a.tier - b.tier || a.dist - b.dist || a.isCustom - b.isCustom || a.idx - b.idx);
     return scored.slice(0, limit).map((s) => s.title);
   }
 
@@ -332,12 +416,31 @@
         const compactHit = catalogCompactMap.get(qCompact);
         if (compactHit) return compactHit;
       }
+
+      const qDedup = qFold.replace(/(.)\1+/g, "$1");
+      const dedupHit = catalogDedupMap.get(qDedup);
+      if (dedupHit) return dedupHit;
+
+      for (const prefix of ["the ", "a ", "an "]) {
+        const articleDedupHit = catalogDedupMap.get(prefix + qDedup);
+        if (articleDedupHit) return articleDedupHit;
+      }
+
+      const qDedupCompact = qDedup.replace(/\s+/g, "");
+      if (qDedupCompact.length >= 3) {
+        const dedupCompactHit = catalogDedupCompactMap.get(qDedupCompact);
+        if (dedupCompactHit) return dedupCompactHit;
+      }
     }
 
-    // If the entire catalog has a single unambiguous match (e.g. "shawshank" -> "The Shawshank Redemption")
-    const matches = findCatalogSuggestions(cleaned, 2);
-    if (matches.length === 1 && cleaned.length >= 4) {
-      return matches[0];
+    // Auto-resolve only if there is a single unambiguous direct/repeat-folded match (no digit mismatch)
+    const qDigits = extractDigits(qFold);
+    const directMatches = findCatalogSuggestions(cleaned, 2, false);
+    if (directMatches.length === 1 && cleaned.length >= 4) {
+      const candidateDigits = extractDigits(foldTitle(directMatches[0]));
+      if (qDigits === candidateDigits) {
+        return directMatches[0];
+      }
     }
 
     return null;
@@ -348,7 +451,7 @@
     indexTitles(STARTER_MOVIES, false);
 
     try {
-      const res = await fetch("./catalog.json", { cache: "force-cache" });
+      const res = await fetch("./catalog.json?v=2", { cache: "no-cache" });
       if (!res.ok) return;
       const titles = await res.json();
       if (Array.isArray(titles)) {
@@ -409,9 +512,8 @@
       state.apiCheckDetail = `Connected: ${payload?.message || "OK"} (${clean})`;
     } catch (err) {
       state.apiLive = false;
-      state.apiCheckDetail = `Cannot reach FastAPI at ${clean} (${
-        err?.name === "AbortError" ? "timeout" : "offline"
-      }). Start FastAPI or check your API URL.`;
+      state.apiCheckDetail = `Cannot reach FastAPI at ${clean} (${err?.name === "AbortError" ? "timeout" : "offline"
+        }). Start FastAPI or check your API URL.`;
     } finally {
       clearTimeout(timer);
       updateApiStatusUI();
@@ -864,36 +966,36 @@
               ${meta.year ? `<span class="pill-badge" data-enrich-year>${escapeHtml(meta.year)}</span>` : `<span class="pill-badge" data-enrich-year hidden></span>`}
               ${meta.addedViaApp ? `<span class="pill-badge">ADDED VIA API</span>` : ""}
             </div>
-            ${
-              meta.genres.length > 0
-                ? `<div class="seed-badges">${meta.genres
-                    .slice(0, 4)
-                    .map((g) => `<span class="pill-badge">${escapeHtml(g)}</span>`)
-                    .join("")}</div>`
-                : ""
-            }
+            ${meta.genres.length > 0
+        ? `<div class="seed-badges">${meta.genres
+          .slice(0, 4)
+          .map((g) => `<span class="pill-badge">${escapeHtml(g)}</span>`)
+          .join("")}</div>`
+        : ""
+      }
           </div>
 
           <h2 class="seed-spotlight__title">${escapeHtml(title)}</h2>
           ${meta.tagline ? `<p class="seed-spotlight__tagline">“${escapeHtml(meta.tagline)}”</p>` : ""}
-          <p class="seed-spotlight__overview" data-enrich-desc ${meta.addedViaApp ? 'data-locked="1"' : ""}>${escapeHtml(overviewText)}</p>
+          <p class="seed-spotlight__overview" data-enrich-desc ${meta.addedViaApp || !found ? 'data-locked="1"' : ""}>${escapeHtml(overviewText)}</p>
         </div>
 
         <div class="seed-spotlight__actions">
-          ${
-            found
-              ? `<button class="btn-outline ${isSaved ? "is-saved" : ""}" data-save-title="${escapeHtml(title)}" type="button">
+          ${found
+        ? `<button class="btn-outline ${isSaved ? "is-saved" : ""}" data-save-title="${escapeHtml(title)}" type="button">
                   ${isSaved ? "✓ Saved in Watchlist" : "+ Save to Watchlist"}
                 </button>`
-              : `<button class="btn-gold" data-prefill-add="${escapeHtml(title)}" type="button">+ Add “${escapeHtml(title)}” to Model</button>`
-          }
+        : `<button class="btn-gold" data-prefill-add="${escapeHtml(title)}" type="button">+ Add “${escapeHtml(title)}” to Model</button>`
+      }
           <button class="btn-outline" data-modal-title="${escapeHtml(title)}" data-modal-rank="0" type="button">
             Open Details
           </button>
         </div>
       </div>
     `;
-    hydratePostersAndDescriptions(el.seedSpotlight);
+    if (found) {
+      hydratePostersAndDescriptions(el.seedSpotlight);
+    }
   }
 
   function renderRecommendationsGrid() {
