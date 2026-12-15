@@ -5,11 +5,12 @@
 <br />
 <br />
 
+[![Live Demo](https://img.shields.io/badge/Live_Demo-Render-08090E?style=for-the-badge&logo=render&logoColor=34D399)](https://kino-movie-recommender.onrender.com/)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-08090E?style=for-the-badge&logo=python&logoColor=F5B451)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-REST_API-08090E?style=for-the-badge&logo=fastapi&logoColor=34D399)](https://fastapi.tiangolo.com/)
 [![scikit-learn](https://img.shields.io/badge/scikit--learn-TF--IDF_Cosine-08090E?style=for-the-badge&logo=scikitlearn&logoColor=F5B451)](https://scikit-learn.org/)
 [![NLTK](https://img.shields.io/badge/NLTK-WordNet_NLP-08090E?style=for-the-badge&logo=python&logoColor=9DA4B8)](https://www.nltk.org/)
-[![Frontend](https://img.shields.io/badge/Studio_UI-HTML5_%C2%B7_CSS3_%C2%B7_ES6-08090E?style=for-the-badge&logo=javascript&logoColor=F5B451)](Web/index.html)
+[![Frontend](https://img.shields.io/badge/Studio_UI-HTML5_%C2%B7_CSS3_%C2%B7_ES6-08090E?style=for-the-badge&logo=javascript&logoColor=F5B451)](web/index.html)
 [![Catalog](https://img.shields.io/badge/Indexed_Films-4%2C773_Movies-08090E?style=for-the-badge&labelColor=10121B&color=34D399)](#-dataset--model-artifacts)
 [![License](https://img.shields.io/badge/License-MIT-08090E?style=for-the-badge&labelColor=10121B&color=F5B451)](LICENSE)
 
@@ -19,6 +20,12 @@
 </p>
 
 <p align="center">
+  <strong>Live App:</strong> <a href="https://kino-movie-recommender.onrender.com/">KINO — FastAPI Movie Recommendation Studio</a> •
+  <a href="https://kino-movie-recommender.onrender.com/docs">Swagger API Docs</a>
+</p>
+
+<p align="center">
+  <a href="https://kino-movie-recommender.onrender.com/">Live Demo</a> •
   <a href="#-overview">Overview</a> •
   <a href="#-screenshots">Screenshots</a> •
   <a href="#-architecture--ml-pipeline">Architecture</a> •
@@ -46,7 +53,7 @@ Unlike static recommendation notebooks, KINO supports **runtime model expansion*
 | **Semantic Plot Matching** | `TfidfVectorizer` (`50,000` max features, `1–2` word n-grams, English stop-words) paired with `linear_kernel` cosine similarity across **4,773 indexed films**. |
 | **Runtime Catalog Expansion** | `POST /add-movie` preprocesses new plot + tagline + genres with **NLTK WordNet** lemmatization, vectorizes via the fitted vocabulary, stacks into `tfidf_matrix.pkl`, and persists updates. |
 | **Smart Duplicate Guard** | `GET /check-movie/{movie_name}` performs case- and whitespace-insensitive title lookup (`_NORM_TITLE_MAP`) before allowing ingestion. |
-| **Cinema Studio Frontend** | Zero-build `Web/` SPA featuring `Plus Jakarta Sans`, `Instrument Serif`, and `JetBrains Mono` typography, glassmorphic navigation, `/` & `Ctrl+K` quick search, and Watchlist drawer. |
+| **Cinema Studio Frontend** | Zero-build `web/` SPA featuring `Plus Jakarta Sans`, `Instrument Serif`, and `JetBrains Mono` typography, glassmorphic navigation, `/` & `Ctrl+K` quick search, and Watchlist drawer. |
 | **Automatic Poster & Plot Enrichment** | Concurrent client-side Wikipedia MediaWiki API queue (`4` workers + `localStorage` caching) with procedural gradient poster fallbacks when artwork is unavailable. |
 
 ---
@@ -90,14 +97,14 @@ KINO separates lightweight static presentation from stateful vector similarity i
 
 ```mermaid
 flowchart LR
-    subgraph UI["Frontend Studio (Web/)"]
+    subgraph UI["Frontend Studio (web/)"]
         A["index.html + styles.css<br/>Dark Cinema UI"]
         B["app.js<br/>State, Watchlist & History"]
         W["Wikipedia API<br/>Poster & Intro Queue"]
     end
 
     subgraph API["FastAPI Server (main.py)"]
-        E1["GET /<br/>Health Check"]
+        E1["GET /health<br/>Health Check"]
         E2["GET /check-movie/{title}<br/>Duplicate Guard"]
         E3["GET /recommend/{title}?n=10<br/>Top-N Similarity"]
         E4["POST /add-movie<br/>Live Ingestion"]
@@ -146,7 +153,7 @@ Movie_Recommdation_system/
 ├── indices.pkl                     # Title-to-row-index lookup Series (4,773 entries)
 ├── tfidf.pkl                       # Fitted scikit-learn TfidfVectorizer (50k vocab, 1–2 n-grams)
 ├── tfidf_matrix.pkl                # Sparse CSR TF-IDF matrix (4,773 × 50,000 · 197,148 nnz)
-├── Web/                            # Zero-build frontend web studio
+├── web/                            # Zero-build frontend web studio
 │   ├── index.html                  # Semantic UI shell, modals, Watchlist drawer & fonts
 │   ├── styles.css                  # Dark cinema theme, glassmorphism, animations & responsive grid
 │   └── app.js                      # FastAPI client, live title check, Wikipedia queue & localStorage
@@ -174,11 +181,12 @@ Movie_Recommdation_system/
 
 ## ◈ API Reference
 
-Base URL (default): `http://127.0.0.1:8000` — interactive OpenAPI / Swagger docs are auto-generated at `/docs`.
+Base URL (live): `https://kino-movie-recommender.onrender.com` · Base URL (local): `http://127.0.0.1:8000` — interactive OpenAPI / Swagger docs are auto-generated at `/docs`.
 
 | Method | Endpoint | Description | Parameters / Body |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/` | Health check confirming API status | — |
+| `GET` | `/` | Serves the KINO Web Studio frontend (`web/index.html`) | — |
+| `GET` | `/health` | Health check confirming API status | — |
 | `GET` | `/check-movie/{movie_name}` | Case/whitespace-insensitive check if title exists | Path: `movie_name` (`str`) |
 | `GET` | `/recommend/{movie_name}` | Returns Top-*N* content-similar movie titles | Path: `movie_name` (`str`), Query: `n` (`1–50`, default `10`) |
 | `POST` | `/add-movie` | Ingests a new movie, persists artifacts, returns matches | JSON `MovieInput` body |
@@ -258,7 +266,7 @@ pip install fastapi uvicorn pandas scikit-learn scipy nltk pydantic
 > [!NOTE]
 > On first import, `model_utility.py` automatically downloads NLTK's `stopwords` and `wordnet` corpora if they are not already cached locally.
 
-### 2 · Start the FastAPI Backend
+### 2 · Start the Server (Backend + Web Studio)
 
 From the project root (`Movie_Recommdation_system/`), launch Uvicorn:
 
@@ -266,15 +274,16 @@ From the project root (`Movie_Recommdation_system/`), launch Uvicorn:
 uvicorn main:app --reload
 ```
 
-- **API Base URL:** `http://127.0.0.1:8000`
+- **KINO Web Studio:** `http://127.0.0.1:8000`
+- **API Health Check:** `http://127.0.0.1:8000/health`
 - **Swagger UI:** `http://127.0.0.1:8000/docs`
 
-### 3 · Launch the KINO Web Studio
+### 3 · Optional Standalone Frontend Server
 
-Serve the `Web/` directory using Python's built-in HTTP server (or open `Web/index.html` directly):
+If you want to serve the `web/` directory separately:
 
 ```bash
-python -m http.server 5500 --directory Web
+python -m http.server 5500 --directory web
 ```
 
 Then open **`http://127.0.0.1:5500`** in your browser. Once connected, the topbar status pill automatically switches to **`FastAPI Live`**.
@@ -298,7 +307,7 @@ Then open **`http://127.0.0.1:5500`** in your browser. Once connected, the topba
 | `Enter` | Query highlighted movie or submitted title |
 | `Esc` | Close active modal, Watchlist drawer, or dropdown |
 
-### `localStorage` Keys (`Web/app.js`)
+### `localStorage` Keys (`web/app.js`)
 
 | Key | Purpose |
 | :--- | :--- |
