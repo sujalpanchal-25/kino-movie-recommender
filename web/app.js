@@ -5,6 +5,7 @@
     window.location.protocol.startsWith("http") && window.location.port !== "5500"
       ? window.location.origin
       : "http://127.0.0.1:8000";
+
   const STORAGE_KEYS = {
     apiBase: "kino_api_base_v1",
     limit: "kino_rec_limit_v1",
@@ -58,15 +59,34 @@
     }
   }
 
+  function getSavedApiBase() {
+    try {
+      return (localStorage.getItem(STORAGE_KEYS.apiBase) || "").trim();
+    } catch {
+      return "";
+    }
+  }
+
+  function isRemoteBase(baseUrl) {
+    try {
+      const parsed = new URL(baseUrl);
+      return parsed.hostname !== "127.0.0.1" && parsed.hostname !== "localhost";
+    } catch {
+      return false;
+    }
+  }
+
   const state = {
     mode: "recommend",
-    apiBase: localStorage.getItem(STORAGE_KEYS.apiBase) || DEFAULT_API_BASE,
+    apiBase: getSavedApiBase() || DEFAULT_API_BASE,
     apiLive: false,
     apiCheckDetail: "Connecting to FastAPI...",
     seedTitle: "Inception",
     limit: Math.min(25, Math.max(5, Number(localStorage.getItem(STORAGE_KEYS.limit)) || 10)),
     recommendations: [],
     lastFound: true,
+    lastHttpStatus: 200,
+    didYouMean: [],
     loading: false,
     reqSeq: 0,
     checkSeq: 0,
@@ -75,9 +95,19 @@
     history: readJsonStorage(STORAGE_KEYS.history, [...STARTER_MOVIES]),
     addedMovies: readJsonStorage(STORAGE_KEYS.addedMovies, {}),
     wikiCache: readJsonStorage(STORAGE_KEYS.wikiCache, {}),
+    catalogLoaded: false,
+    catalogTitles: [],
     dropdownItems: [],
     dropdownActive: -1,
+    dropdownKeyboardUsed: false,
   };
+
+  // In-memory catalog indices for fast accent/punctuation-tolerant search
+  const catalogSeen = new Set();
+  const catalogExactMap = new Map();
+  const catalogFoldMap = new Map();
+  const catalogCompactMap = new Map();
+  const catalogEntries = [];
 
   const wikiPending = new Map();
   const wikiQueue = [];
@@ -137,6 +167,7 @@
     apiModalCloseBtn: document.getElementById("apiModalCloseBtn"),
     apiBaseInput: document.getElementById("apiBaseInput"),
     apiTestBtn: document.getElementById("apiTestBtn"),
+    apiResetBtn: document.getElementById("apiResetBtn"),
     apiDiagnosticBox: document.getElementById("apiDiagnosticBox"),
 
     watchlistDrawer: document.getElementById("watchlistDrawer"),
@@ -148,7 +179,7 @@
   };
 
   // ==========================================================
-  // Helpers
+  // Helpers & Catalog Indexing
   // ==========================================================
   function escapeHtml(value) {
     return String(value ?? "")
@@ -184,6 +215,151 @@
       .join(" ");
   }
 
+  function foldTitle(text) {
+    return String(text || "")
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/['’\u2018\u2019`]/g, "")
+      .replace(/&/g, " and ")
+      .replace(/[^a-zA-Z0-9\s]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase();
+  }
+
+  function compactFold(text) {
+    return foldTitle(text).replace(/\s+/g, "");
+  }
+
+  function indexTitles(titles, priorityFront = false) {
+    if (!Array.isArray(titles)) return;
+    for (const raw of titles) {
+      const title = String(raw || "").trim();
+      if (!title || catalogSeen.has(title)) continue;
+      catalogSeen.add(title);
+      state.catalogTitles.push(title);
+
+      const exactKey = title.replace(/\s+/g, " ").toLowerCase();
+      const folded = foldTitle(title);
+      const compact = folded.replace(/\s+/g, "");
+
+      if (!catalogExactMap.has(exactKey)) catalogExactMap.set(exactKey, title);
+      if (folded && !catalogFoldMap.has(folded)) catalogFoldMap.set(folded, title);
+      if (compact.length >= 3 && !catalogCompactMap.has(compact)) catalogCompactMap.set(compact, title);
+
+      const entry = {
+        title,
+        lower: title.toLowerCase(),
+        folded,
+        compact,
+        order: priorityFront ? -1 : catalogEntries.length,
+      };
+      if (priorityFront) {
+        catalogEntries.unshift(entry);
+      } else {
+        catalogEntries.push(entry);
+      }
+    }
+  }
+
+  function findCatalogSuggestions(rawQuery, limit = 10) {
+    const raw = String(rawQuery || "").trim();
+    if (!raw) return [];
+
+    const qLower = raw.toLowerCase();
+    const qFold = foldTitle(raw);
+    const qCompact = qFold.replace(/\s+/g, "");
+    if (!qFold && !qLower) return [];
+
+    const scored = [];
+    for (let i = 0; i < catalogEntries.length; i++) {
+      const item = catalogEntries[i];
+      let tier = -1;
+
+      if (
+        item.lower === qLower ||
+        (qFold && (item.folded === qFold || item.folded === `the ${qFold}` || item.folded === `a ${qFold}` || item.folded === `an ${qFold}`)) ||
+        (qCompact.length >= 3 && item.compact === qCompact)
+      ) {
+        tier = 0;
+      } else if (
+        item.lower.startsWith(qLower) ||
+        (qFold && (item.folded.startsWith(qFold) || item.folded.startsWith(`the ${qFold}`)))
+      ) {
+        tier = 1;
+      } else if (
+        qFold &&
+        (item.folded.includes(` ${qFold}`) || (qCompact.length >= 3 && item.compact.startsWith(qCompact)))
+      ) {
+        tier = 2;
+      } else if (
+        item.lower.includes(qLower) ||
+        (qFold && item.folded.includes(qFold)) ||
+        (qCompact.length >= 3 && item.compact.includes(qCompact))
+      ) {
+        tier = 3;
+      }
+
+      if (tier === -1) continue;
+
+      const isCustom = state.addedMovies[item.title] ? 0 : 1;
+      scored.push({ title: item.title, tier, isCustom, idx: i });
+    }
+
+    scored.sort((a, b) => a.tier - b.tier || a.isCustom - b.isCustom || a.idx - b.idx);
+    return scored.slice(0, limit).map((s) => s.title);
+  }
+
+  function resolveCatalogTitle(rawQuery) {
+    const cleaned = String(rawQuery || "").replace(/\s+/g, " ").trim();
+    if (!cleaned) return null;
+
+    const exactHit = catalogExactMap.get(cleaned.toLowerCase());
+    if (exactHit) return exactHit;
+
+    const qFold = foldTitle(cleaned);
+    if (qFold) {
+      const foldHit = catalogFoldMap.get(qFold);
+      if (foldHit) return foldHit;
+
+      for (const prefix of ["the ", "a ", "an "]) {
+        const articleHit = catalogFoldMap.get(prefix + qFold);
+        if (articleHit) return articleHit;
+      }
+
+      const qCompact = qFold.replace(/\s+/g, "");
+      if (qCompact.length >= 3) {
+        const compactHit = catalogCompactMap.get(qCompact);
+        if (compactHit) return compactHit;
+      }
+    }
+
+    // If the entire catalog has a single unambiguous match (e.g. "shawshank" -> "The Shawshank Redemption")
+    const matches = findCatalogSuggestions(cleaned, 2);
+    if (matches.length === 1 && cleaned.length >= 4) {
+      return matches[0];
+    }
+
+    return null;
+  }
+
+  async function loadCatalogIndex() {
+    indexTitles(Object.keys(state.addedMovies), true);
+    indexTitles(STARTER_MOVIES, false);
+
+    try {
+      const res = await fetch("./catalog.json", { cache: "force-cache" });
+      if (!res.ok) return;
+      const titles = await res.json();
+      if (Array.isArray(titles)) {
+        indexTitles(titles, false);
+        state.catalogLoaded = true;
+      }
+    } catch {
+      // Non-fatal fallback to starter & history lists
+    }
+  }
+
   function recordHistory(title) {
     if (!title) return;
     const updated = [title, ...state.history.filter((t) => t !== title)].slice(0, 24);
@@ -210,11 +386,23 @@
   // ==========================================================
   async function checkApiHealth(baseUrl = state.apiBase) {
     const clean = (baseUrl || DEFAULT_API_BASE).replace(/\/+$/, "");
+    const remote = isRemoteBase(clean);
+    if (remote) {
+      el.apiStatusLabel.textContent = "Waking FastAPI...";
+    }
+
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
+    const timer = setTimeout(() => controller.abort(), remote ? 25000 : 5000);
     try {
-      const res = await fetch(`${clean}/health`, { signal: controller.signal });
+      let res = await fetch(`${clean}/health`, { signal: controller.signal });
+      if (res.status === 404) {
+        res = await fetch(`${clean}/`, { signal: controller.signal });
+      }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const contentType = res.headers.get("content-type") || "";
+      if (!contentType.includes("application/json")) {
+        throw new Error("Non-JSON health response");
+      }
       const payload = await res.json();
       state.apiBase = clean;
       state.apiLive = true;
@@ -223,7 +411,7 @@
       state.apiLive = false;
       state.apiCheckDetail = `Cannot reach FastAPI at ${clean} (${
         err?.name === "AbortError" ? "timeout" : "offline"
-      }). Start FastAPI with: uvicorn main:app --reload`;
+      }). Start FastAPI or check your API URL.`;
     } finally {
       clearTimeout(timer);
       updateApiStatusUI();
@@ -238,7 +426,7 @@
     if (!state.apiLive) {
       el.offlineBannerDetail.innerHTML = `Could not reach <code>${escapeHtml(
         state.apiBase
-      )}</code>. Start your backend with <code>uvicorn main:app --reload</code> and click Retry.`;
+      )}</code>. If on Render Free tier, wait a few seconds for cold wake-up and click Retry.`;
     }
     if (el.apiDiagnosticBox) {
       el.apiDiagnosticBox.textContent = state.apiCheckDetail;
@@ -248,11 +436,12 @@
   async function fetchCheckMovie(title) {
     const clean = state.apiBase.replace(/\/+$/, "");
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 4000);
+    const timer = setTimeout(() => controller.abort(), isRemoteBase(clean) ? 15000 : 4000);
     try {
       const res = await fetch(`${clean}/check-movie/${encodeURIComponent(title)}`, {
         signal: controller.signal,
       });
+      if (res.status === 404) return { exists: false, matched_title: null, httpStatus: 404 };
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return await res.json();
     } catch (error) {
@@ -266,12 +455,20 @@
   async function fetchFastApiRecommendations(title, limit = state.limit) {
     const clean = state.apiBase.replace(/\/+$/, "");
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6000);
+    const timer = setTimeout(() => controller.abort(), isRemoteBase(clean) ? 25000 : 8000);
     try {
       const res = await fetch(
         `${clean}/recommend/${encodeURIComponent(title)}?n=${encodeURIComponent(limit)}`,
         { signal: controller.signal }
       );
+      if (res.status === 404) {
+        return {
+          found: false,
+          httpStatus: 404,
+          message: "Route did not match title path",
+          recommendations: [],
+        };
+      }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return await res.json();
     } catch (error) {
@@ -285,7 +482,7 @@
   async function postAddMovie(title, overview, tagline = "", genres = [], limit = state.limit) {
     const clean = state.apiBase.replace(/\/+$/, "");
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 12000);
+    const timer = setTimeout(() => controller.abort(), isRemoteBase(clean) ? 30000 : 12000);
     try {
       const res = await fetch(`${clean}/add-movie`, {
         method: "POST",
@@ -442,6 +639,7 @@
           const yearEl = container.querySelector("[data-enrich-year]");
           if (yearEl && info.year) {
             yearEl.textContent = info.year;
+            yearEl.hidden = false;
           }
         }
       });
@@ -525,33 +723,39 @@
     if (!title) return;
 
     const reqId = ++state.reqSeq;
-    state.seedTitle = title;
+    const catalogMatch = resolveCatalogTitle(title);
+    const queryTitle = catalogMatch || title;
+
+    state.seedTitle = queryTitle;
+    state.didYouMean = [];
+    state.lastHttpStatus = 200;
+
     if (switchMode && state.mode !== "recommend") {
       setMode("recommend");
     }
 
-    renderLoadingState(title);
+    renderLoadingState(queryTitle);
 
     if (!state.apiLive) {
       await checkApiHealth();
     }
 
     if (!state.apiLive) {
-      renderOfflineState(title);
+      renderOfflineState(queryTitle);
       return;
     }
 
-    let resolvedTitle = title;
-    let payload = await fetchFastApiRecommendations(title);
+    let resolvedTitle = queryTitle;
+    let payload = await fetchFastApiRecommendations(queryTitle);
 
-    // Retry with smart Title Case if exact casing wasn't found in indices.pkl
-    if (payload && payload.found === false) {
-      const titled = toSmartTitleCase(title);
-      if (titled !== title) {
+    // Retry with smart Title Case if not in local index and exact query missed
+    if (payload && payload.found === false && payload.httpStatus !== 404) {
+      const titled = toSmartTitleCase(queryTitle);
+      if (titled !== queryTitle) {
         const retry = await fetchFastApiRecommendations(titled);
         if (retry && retry.found) {
           payload = retry;
-          resolvedTitle = titled;
+          resolvedTitle = retry.movie || titled;
         }
       }
     }
@@ -561,16 +765,20 @@
     if (!payload) {
       state.apiLive = false;
       updateApiStatusUI();
-      renderOfflineState(title);
+      renderOfflineState(queryTitle);
       return;
     }
 
-    state.seedTitle = resolvedTitle;
+    const canonicalTitle = (payload.found && payload.movie) ? payload.movie : resolvedTitle;
+    state.seedTitle = canonicalTitle;
     state.lastFound = Boolean(payload.found);
+    state.lastHttpStatus = payload.httpStatus || 200;
     state.recommendations = Array.isArray(payload.recommendations) ? payload.recommendations : [];
+    state.didYouMean = state.lastFound ? [] : findCatalogSuggestions(title, 10);
 
     if (state.lastFound) {
-      recordHistory(resolvedTitle);
+      indexTitles([canonicalTitle, ...state.recommendations], false);
+      recordHistory(canonicalTitle);
       state.recommendations.slice(0, 5).forEach((t) => {
         if (!state.history.includes(t)) {
           state.history = [...state.history, t].slice(0, 24);
@@ -579,7 +787,7 @@
       writeJsonStorage(STORAGE_KEYS.history, state.history);
     }
 
-    renderSeedSpotlight(resolvedTitle, state.lastFound);
+    renderSeedSpotlight(canonicalTitle, state.lastFound);
     renderRecommendationsGrid();
   }
 
@@ -618,7 +826,7 @@
           </div>
           <h2 class="seed-spotlight__title">${escapeHtml(title)}</h2>
           <p class="seed-spotlight__overview">
-            Unable to reach <code>${escapeHtml(state.apiBase)}</code>. Start your FastAPI server with <code>uvicorn main:app --reload</code> and click Retry Connection.
+            Unable to reach <code>${escapeHtml(state.apiBase)}</code>. If using Render Free tier, the server may be waking up — wait a few seconds and click Retry FastAPI.
           </p>
         </div>
         <div class="seed-spotlight__actions">
@@ -632,9 +840,16 @@
   function renderSeedSpotlight(title, found) {
     const isSaved = state.watchlist.has(title);
     const meta = getMovieMeta(title);
-    const overviewText = found
-      ? meta.overview || "Live match loaded from your FastAPI TF-IDF recommender."
-      : `“${title}” was not found in FastAPI's indices.pkl. Check exact title spelling or add this movie directly to your model using Add Movie.`;
+    let overviewText = "Live match loaded from your FastAPI TF-IDF recommender.";
+    if (found) {
+      overviewText = meta.overview || overviewText;
+    } else if (state.lastHttpStatus === 404 && title.includes("/")) {
+      overviewText = `“${title}” contains a '/' character, which cannot be matched by the current backend URL route without a backend route update.`;
+    } else if (state.didYouMean.length > 0) {
+      overviewText = `Multiple matching films were found for “${title}” in the catalog. Pick a specific movie below to see recommendations.`;
+    } else {
+      overviewText = `“${title}” was not found in FastAPI's indices.pkl. Check spelling or add this movie directly using Add Movie.`;
+    }
 
     el.seedSpotlight.dataset.enrichTitle = title;
     el.seedSpotlight.innerHTML = `
@@ -685,9 +900,33 @@
     if (!state.lastFound) {
       el.similarHeading.textContent = `No FastAPI match for “${state.seedTitle}”`;
       el.similarCountPill.textContent = "0 films";
+
+      if (state.lastHttpStatus === 404 && state.seedTitle.includes("/")) {
+        el.similarGrid.innerHTML = `
+          <div class="empty-state">
+            Titles containing <code>/</code> (such as <strong>${escapeHtml(state.seedTitle)}</strong>) return HTTP 404 on the current backend URL route. Try another title from the catalog.
+          </div>`;
+        return;
+      }
+
+      if (state.didYouMean.length > 0) {
+        const chipsHtml = state.didYouMean
+          .map(
+            (t) =>
+              `<button class="chip" data-seed-title="${escapeHtml(t)}" type="button">${escapeHtml(t)}</button>`
+          )
+          .join("");
+        el.similarGrid.innerHTML = `
+          <div class="empty-state">
+            <div>Matching movies found in the catalog for <strong>“${escapeHtml(state.seedTitle)}”</strong> — choose one below:</div>
+            <div class="suggestion-chips">${chipsHtml}</div>
+          </div>`;
+        return;
+      }
+
       el.similarGrid.innerHTML = `
         <div class="empty-state">
-          Movie not found in your FastAPI index. Try a starter movie above, check capitalization (e.g. <strong>The Dark Knight</strong>), or
+          Movie not found in your FastAPI index. Try a title from search autocomplete, or
           <button class="filter-pill is-active" data-prefill-add="${escapeHtml(state.seedTitle)}" type="button">Add “${escapeHtml(state.seedTitle)}”</button>
         </div>`;
       return;
@@ -834,13 +1073,12 @@
     }
 
     if (!state.apiLive) {
-      el.addMovieStatus.textContent = "FastAPI is offline. Start uvicorn main:app --reload first.";
+      el.addMovieStatus.textContent = "FastAPI is offline. Ensure backend server is running.";
       el.addMovieSubmitBtn.disabled = false;
       showToast("FastAPI server is offline");
       return;
     }
 
-    // First verify the title is not already present in FastAPI
     const preCheck = await runLiveTitleCheck(title);
     if (preCheck?.exists) {
       const matched = preCheck.matched_title || title;
@@ -867,58 +1105,54 @@
       return;
     }
 
-    // Save added fields locally for rich UI display + history
-    state.addedMovies[title] = { title, overview, tagline, genres, addedAt: Date.now() };
+    const addedTitle = res.movie || title;
+    state.addedMovies[addedTitle] = { title: addedTitle, overview, tagline, genres, addedAt: Date.now() };
     writeJsonStorage(STORAGE_KEYS.addedMovies, state.addedMovies);
-    recordHistory(title);
+    indexTitles([addedTitle], true);
+    recordHistory(addedTitle);
 
     el.addMovieForm.reset();
     syncAddGenrePills();
     if (el.addTitleCheckStatus) el.addTitleCheckStatus.hidden = true;
-    el.addMovieStatus.textContent = `Added “${title}” to FastAPI model!`;
-    showToast(`Added “${title}” to model`);
+    el.addMovieStatus.textContent = `Added “${addedTitle}” to FastAPI model!`;
+    showToast(`Added “${addedTitle}” to model`);
 
-    // Immediately show returned recommendations from FastAPI
-    state.seedTitle = res.movie || title;
+    state.seedTitle = addedTitle;
     state.lastFound = true;
+    state.didYouMean = [];
     state.recommendations = Array.isArray(res.recommendations) ? res.recommendations : [];
+    indexTitles(state.recommendations, false);
     setMode("recommend");
     renderSeedSpotlight(state.seedTitle, true);
     renderRecommendationsGrid();
   }
 
   // ==========================================================
-  // Search Dropdown (Recent & Starter Suggestions)
+  // Search Dropdown (Full Catalog + History Suggestions)
   // ==========================================================
   function performSearchSuggestions(query) {
-    const q = (query || "").trim().toLowerCase();
-    el.searchClearBtn.hidden = q.length === 0;
-    if (!q) {
+    const trimmed = String(query || "").trim();
+    el.searchClearBtn.hidden = trimmed.length === 0;
+
+    if (!trimmed) {
       el.searchDropdown.hidden = true;
       el.searchInput.setAttribute("aria-expanded", "false");
       state.dropdownItems = [];
       state.dropdownActive = -1;
+      state.dropdownKeyboardUsed = false;
       return;
     }
 
-    const pool = Array.from(new Set([...state.history, ...STARTER_MOVIES]));
-    const matches = pool
-      .filter((t) => t.toLowerCase().includes(q))
-      .sort((a, b) => {
-        const aStarts = a.toLowerCase().startsWith(q) ? 0 : 1;
-        const bStarts = b.toLowerCase().startsWith(q) ? 0 : 1;
-        return aStarts - bStarts || a.localeCompare(b);
-      })
-      .slice(0, 8);
-
+    const matches = findCatalogSuggestions(trimmed, 12);
     state.dropdownItems = matches;
-    state.dropdownActive = matches.length > 0 ? 0 : -1;
+    state.dropdownActive = -1;
+    state.dropdownKeyboardUsed = false;
 
     if (matches.length === 0) {
       el.searchDropdown.innerHTML = `
-        <div class="search-item" data-search-pick="${escapeHtml(query.trim())}" role="option">
+        <div class="search-item" data-search-pick="${escapeHtml(trimmed)}" role="option">
           <div class="search-item__main">
-            <div class="search-item__title">Query FastAPI for “${escapeHtml(query.trim())}”</div>
+            <div class="search-item__title">Query FastAPI for “${escapeHtml(trimmed)}”</div>
             <div class="search-item__sub"><span>Press Enter or click Recommend</span></div>
           </div>
           <div class="search-item__meta"><span>GET /recommend</span></div>
@@ -930,11 +1164,11 @@
 
     el.searchDropdown.innerHTML = matches
       .map(
-        (t, i) => `
-          <div class="search-item ${i === state.dropdownActive ? "is-highlighted" : ""}" data-search-pick="${escapeHtml(t)}" role="option">
+        (t) => `
+          <div class="search-item" data-search-pick="${escapeHtml(t)}" role="option">
             <div class="search-item__main">
               <div class="search-item__title">${escapeHtml(t)}</div>
-              <div class="search-item__sub"><span>${state.addedMovies[t] ? "Added via API" : "Known title"}</span></div>
+              <div class="search-item__sub"><span>${state.addedMovies[t] ? "Added via API" : "In KINO catalog"}</span></div>
             </div>
             <div class="search-item__meta"><span>Recommend →</span></div>
           </div>
@@ -948,6 +1182,8 @@
   function closeSearchDropdown() {
     el.searchDropdown.hidden = true;
     el.searchInput.setAttribute("aria-expanded", "false");
+    state.dropdownActive = -1;
+    state.dropdownKeyboardUsed = false;
   }
 
   // ==========================================================
@@ -1104,15 +1340,20 @@
       if (el.searchDropdown.hidden || state.dropdownItems.length === 0) return;
       if (e.key === "ArrowDown") {
         e.preventDefault();
-        state.dropdownActive = (state.dropdownActive + 1) % state.dropdownItems.length;
+        state.dropdownKeyboardUsed = true;
+        state.dropdownActive =
+          state.dropdownActive < 0 ? 0 : (state.dropdownActive + 1) % state.dropdownItems.length;
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
+        state.dropdownKeyboardUsed = true;
         state.dropdownActive =
-          (state.dropdownActive - 1 + state.dropdownItems.length) % state.dropdownItems.length;
+          state.dropdownActive <= 0
+            ? state.dropdownItems.length - 1
+            : state.dropdownActive - 1;
       } else if (e.key === "Escape") {
         closeSearchDropdown();
         return;
-      } else if (e.key === "Enter" && state.dropdownActive >= 0) {
+      } else if (e.key === "Enter" && state.dropdownKeyboardUsed && state.dropdownActive >= 0) {
         const picked = state.dropdownItems[state.dropdownActive];
         if (picked) {
           e.preventDefault();
@@ -1122,9 +1363,15 @@
           queryRecommendations(picked, true);
           return;
         }
+      } else {
+        return;
       }
-      el.searchDropdown.querySelectorAll(".search-item").forEach((item, idx) => {
-        item.classList.toggle("is-highlighted", idx === state.dropdownActive);
+
+      const nodes = el.searchDropdown.querySelectorAll(".search-item");
+      nodes.forEach((item, idx) => {
+        const active = idx === state.dropdownActive;
+        item.classList.toggle("is-highlighted", active);
+        if (active) item.scrollIntoView({ block: "nearest" });
       });
     });
 
@@ -1137,7 +1384,8 @@
         document.activeElement !== el.addTitleInput &&
         document.activeElement !== el.addTaglineInput &&
         document.activeElement !== el.addOverviewInput &&
-        document.activeElement !== el.addGenresInput
+        document.activeElement !== el.addGenresInput &&
+        document.activeElement !== el.apiBaseInput
       ) {
         e.preventDefault();
         el.searchInput.focus();
@@ -1150,10 +1398,10 @@
       }
     });
 
-    // Surprise Me
+    // Surprise Me (samples across full catalog, skipping titles with '/' due to backend path routing)
     el.surpriseBtn.addEventListener("click", () => {
-      const pool = Array.from(new Set([...STARTER_MOVIES, ...state.history]));
-      const candidates = pool.filter((t) => t !== state.seedTitle);
+      const sourcePool = state.catalogTitles.length > 0 ? state.catalogTitles : [...STARTER_MOVIES, ...state.history];
+      const candidates = sourcePool.filter((t) => t !== state.seedTitle && !t.includes("/"));
       const chosen = candidates[Math.floor(Math.random() * candidates.length)] || STARTER_MOVIES[0];
       queryRecommendations(chosen, true);
       showToast(`Querying FastAPI for “${chosen}”`);
@@ -1310,6 +1558,18 @@
         queryRecommendations(state.seedTitle, false);
       }
     });
+    if (el.apiResetBtn) {
+      el.apiResetBtn.addEventListener("click", async () => {
+        localStorage.removeItem(STORAGE_KEYS.apiBase);
+        el.apiBaseInput.value = DEFAULT_API_BASE;
+        el.apiDiagnosticBox.textContent = "Resetting to default origin...";
+        const ok = await checkApiHealth(DEFAULT_API_BASE);
+        if (ok) {
+          showToast("Reset to default FastAPI backend!");
+          queryRecommendations(state.seedTitle, false);
+        }
+      });
+    }
   }
 
   // ==========================================================
@@ -1320,7 +1580,7 @@
     syncWatchlistBadges();
     renderRecentBar();
     bindEvents();
-    await checkApiHealth();
+    await Promise.all([loadCatalogIndex(), checkApiHealth()]);
     await queryRecommendations(state.seedTitle, false);
   }
 

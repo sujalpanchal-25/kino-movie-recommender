@@ -1801,11 +1801,13 @@ textarea {
 
 .api-input-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.55rem;
 }
 
 .api-input {
-  flex: 1;
+  flex: 1 1 200px;
+  min-width: 0;
   padding: 0.62rem 0.9rem;
   border-radius: 10px;
   border: 1px solid var(--border-strong);
@@ -1929,6 +1931,14 @@ textarea {
   background: rgba(255, 255, 255, 0.02);
   border: 1px dashed var(--border);
   color: var(--text-muted);
+}
+
+.suggestion-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+  margin-top: 1.05rem;
 }
 
 /* ======================================================
@@ -2232,6 +2242,7 @@ textarea {
 
   .add-movie-form__footer .btn-gold,
   .api-input-row .btn-gold,
+  .api-input-row .btn-outline,
   .offline-banner__actions {
     width: 100%;
   }
