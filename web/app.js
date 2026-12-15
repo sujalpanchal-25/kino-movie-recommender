@@ -751,8 +751,8 @@
   // ==========================================================
   // Card & Spotlight Builders
   // ==========================================================
-  function buildPosterHTML(title, rankLabel = "") {
-    const meta = getMovieMeta(title);
+  function buildPosterHTML(title, rankLabel = "", allowEnrichment = true) {
+    const meta = allowEnrichment ? getMovieMeta(title) : { year: "" };
     return `
       <div class="poster-art" style="${getPosterStyle(title)}">
         <div class="poster-art__top">
@@ -767,12 +767,16 @@
           <span>KINO</span>
         </div>
       </div>
-      <img
+      ${
+        allowEnrichment
+          ? `<img
         class="poster-img"
         data-movie-title="${escapeHtml(title)}"
         alt="${escapeHtml(title)} poster"
         referrerpolicy="no-referrer"
-      />
+      />`
+          : ""
+      }
     `;
   }
 
@@ -896,9 +900,11 @@
   function renderLoadingState(title) {
     el.similarHeading.textContent = `Querying FastAPI for “${title}”...`;
     el.similarCountPill.textContent = "Loading...";
+    el.seedSpotlight.hidden = false;
+    delete el.seedSpotlight.dataset.enrichTitle;
     el.seedSpotlight.innerHTML = `
       <div class="seed-spotlight__poster">
-        ${buildPosterHTML(title, "SEED")}
+        ${buildPosterHTML(title, "CHECKING", false)}
       </div>
       <div class="seed-spotlight__content">
         <div>
@@ -906,20 +912,21 @@
             <span class="pill-badge pill-badge--gold">QUERYING FASTAPI</span>
           </div>
           <h2 class="seed-spotlight__title">${escapeHtml(title)}</h2>
-          <p class="seed-spotlight__overview">Running TF-IDF cosine similarity on your FastAPI server...</p>
+          <p class="seed-spotlight__overview">Checking catalog and computing TF-IDF cosine similarity...</p>
         </div>
       </div>
     `;
     el.similarGrid.innerHTML = Array.from({ length: 5 }, () => `<div class="skeleton-card"></div>`).join("");
-    hydratePostersAndDescriptions(el.seedSpotlight);
   }
 
   function renderOfflineState(title) {
     el.similarHeading.textContent = `FastAPI required for “${title}”`;
     el.similarCountPill.textContent = "Backend Offline";
+    el.seedSpotlight.hidden = false;
+    delete el.seedSpotlight.dataset.enrichTitle;
     el.seedSpotlight.innerHTML = `
       <div class="seed-spotlight__poster">
-        ${buildPosterHTML(title, "OFFLINE")}
+        ${buildPosterHTML(title, "OFFLINE", false)}
       </div>
       <div class="seed-spotlight__content">
         <div>
@@ -940,29 +947,28 @@
   }
 
   function renderSeedSpotlight(title, found) {
+    if (!found) {
+      el.seedSpotlight.hidden = true;
+      el.seedSpotlight.innerHTML = "";
+      delete el.seedSpotlight.dataset.enrichTitle;
+      return;
+    }
+
+    el.seedSpotlight.hidden = false;
     const isSaved = state.watchlist.has(title);
     const meta = getMovieMeta(title);
-    let overviewText = "Live match loaded from your FastAPI TF-IDF recommender.";
-    if (found) {
-      overviewText = meta.overview || overviewText;
-    } else if (state.lastHttpStatus === 404 && title.includes("/")) {
-      overviewText = `“${title}” contains a '/' character, which cannot be matched by the current backend URL route without a backend route update.`;
-    } else if (state.didYouMean.length > 0) {
-      overviewText = `Multiple matching films were found for “${title}” in the catalog. Pick a specific movie below to see recommendations.`;
-    } else {
-      overviewText = `“${title}” was not found in FastAPI's indices.pkl. Check spelling or add this movie directly using Add Movie.`;
-    }
+    const overviewText = meta.overview || "Live match loaded from your FastAPI TF-IDF recommender.";
 
     el.seedSpotlight.dataset.enrichTitle = title;
     el.seedSpotlight.innerHTML = `
       <div class="seed-spotlight__poster">
-        ${buildPosterHTML(title, found ? "SEED" : "MISSING")}
+        ${buildPosterHTML(title, "SEED")}
       </div>
       <div class="seed-spotlight__content">
         <div>
           <div class="seed-spotlight__top">
             <div class="seed-badges">
-              <span class="pill-badge pill-badge--gold">${found ? "ACTIVE FASTAPI SEED" : "NOT IN INDEX"}</span>
+              <span class="pill-badge pill-badge--gold">ACTIVE FASTAPI SEED</span>
               ${meta.year ? `<span class="pill-badge" data-enrich-year>${escapeHtml(meta.year)}</span>` : `<span class="pill-badge" data-enrich-year hidden></span>`}
               ${meta.addedViaApp ? `<span class="pill-badge">ADDED VIA API</span>` : ""}
             </div>
@@ -977,25 +983,20 @@
 
           <h2 class="seed-spotlight__title">${escapeHtml(title)}</h2>
           ${meta.tagline ? `<p class="seed-spotlight__tagline">“${escapeHtml(meta.tagline)}”</p>` : ""}
-          <p class="seed-spotlight__overview" data-enrich-desc ${meta.addedViaApp || !found ? 'data-locked="1"' : ""}>${escapeHtml(overviewText)}</p>
+          <p class="seed-spotlight__overview" data-enrich-desc ${meta.addedViaApp ? 'data-locked="1"' : ""}>${escapeHtml(overviewText)}</p>
         </div>
 
         <div class="seed-spotlight__actions">
-          ${found
-        ? `<button class="btn-outline ${isSaved ? "is-saved" : ""}" data-save-title="${escapeHtml(title)}" type="button">
-                  ${isSaved ? "✓ Saved in Watchlist" : "+ Save to Watchlist"}
-                </button>`
-        : `<button class="btn-gold" data-prefill-add="${escapeHtml(title)}" type="button">+ Add “${escapeHtml(title)}” to Model</button>`
-      }
+          <button class="btn-outline ${isSaved ? "is-saved" : ""}" data-save-title="${escapeHtml(title)}" type="button">
+            ${isSaved ? "✓ Saved in Watchlist" : "+ Save to Watchlist"}
+          </button>
           <button class="btn-outline" data-modal-title="${escapeHtml(title)}" data-modal-rank="0" type="button">
             Open Details
           </button>
         </div>
       </div>
     `;
-    if (found) {
-      hydratePostersAndDescriptions(el.seedSpotlight);
-    }
+    hydratePostersAndDescriptions(el.seedSpotlight);
   }
 
   function renderRecommendationsGrid() {
@@ -1028,8 +1029,8 @@
 
       el.similarGrid.innerHTML = `
         <div class="empty-state">
-          Movie not found in your FastAPI index. Try a title from search autocomplete, or
-          <button class="filter-pill is-active" data-prefill-add="${escapeHtml(state.seedTitle)}" type="button">Add “${escapeHtml(state.seedTitle)}”</button>
+          “<strong>${escapeHtml(state.seedTitle)}</strong>” is not in the KINO index. Try a title from search suggestions, or
+          <button class="filter-pill is-active" data-prefill-add="${escapeHtml(state.seedTitle)}" type="button">+ Add “${escapeHtml(state.seedTitle)}”</button>
         </div>`;
       return;
     }
@@ -1254,10 +1255,10 @@
       el.searchDropdown.innerHTML = `
         <div class="search-item" data-search-pick="${escapeHtml(trimmed)}" role="option">
           <div class="search-item__main">
-            <div class="search-item__title">Query FastAPI for “${escapeHtml(trimmed)}”</div>
-            <div class="search-item__sub"><span>Press Enter or click Recommend</span></div>
+            <div class="search-item__title">“${escapeHtml(trimmed)}” not in local catalog</div>
+            <div class="search-item__sub"><span>Press Enter to check FastAPI or add as a new movie</span></div>
           </div>
-          <div class="search-item__meta"><span>GET /recommend</span></div>
+          <div class="search-item__meta"><span>Check API →</span></div>
         </div>`;
       el.searchDropdown.hidden = false;
       el.searchInput.setAttribute("aria-expanded", "true");
@@ -1347,6 +1348,7 @@
 
   function openMovieModal(title, rank = 0) {
     if (!title) return;
+    if (!state.lastFound && title === state.seedTitle) return;
     const isSaved = state.watchlist.has(title);
     const meta = getMovieMeta(title);
 
