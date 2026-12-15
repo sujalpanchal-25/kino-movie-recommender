@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#08090e" />
+  <title>KINO — FastAPI Movie Recommendation Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+    rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+
+<body>
+  <!-- Subtle cinematic atmosphere layers -->
+  <div class="ambient-backdrop" aria-hidden="true">
+    <div class="ambient-glow ambient-glow--gold"></div>
+    <div class="ambient-glow ambient-glow--slate"></div>
+    <div class="film-grain"></div>
+  </div>
+
+  <!-- Sticky Glassmorphic Navigation -->
+  <header class="topbar">
+    <div class="topbar__inner container">
+      <a href="#top" class="brand" id="brandHome" aria-label="KINO Home">
+        <span class="brand__mark" aria-hidden="true">
+          <svg viewBox="0 0 28 28" fill="none">
+            <rect x="2" y="2" width="24" height="24" rx="7" stroke="currentColor" stroke-width="1.6" />
+            <circle cx="14" cy="14" r="5.5" stroke="currentColor" stroke-width="1.6" />
+            <circle cx="14" cy="14" r="1.8" fill="currentColor" />
+            <path d="M14 2V6M14 22V26M2 14H6M22 14H26" stroke="currentColor" stroke-width="1.4"
+              stroke-linecap="round" />
+          </svg>
+        </span>
+        <span class="brand__text">
+          <span class="brand__name">KINO</span>
+          <span class="brand__sub">FASTAPI CINEMA ENGINE</span>
+        </span>
+      </a>
+
+      <nav class="mode-nav" aria-label="Workspace Modes">
+        <button class="mode-tab is-active" data-mode="recommend" type="button">
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M10 2.5L12.3 7.1L17.4 7.8L13.7 11.4L14.6 16.5L10 14.1L5.4 16.5L6.3 11.4L2.6 7.8L7.7 7.1L10 2.5Z"
+              stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
+          </svg>
+          <span>Recommend</span>
+        </button>
+        <button class="mode-tab" data-mode="add" type="button">
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M10 4V16M4 10H16" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+          </svg>
+          <span>Add Movie</span>
+        </button>
+      </nav>
+
+      <div class="topbar__actions">
+        <button class="status-pill" id="apiStatusBtn" type="button" title="Configure FastAPI Connection">
+          <span class="status-dot"></span>
+          <span class="status-pill__label" id="apiStatusLabel">Connecting FastAPI...</span>
+        </button>
+
+        <button class="btn-icon-pill" id="watchlistToggleBtn" type="button" aria-label="Open Watchlist">
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M5 3.5C5 2.95 5.45 2.5 6 2.5H14C14.55 2.5 15 2.95 15 3.5V17.2L10 14.1L5 17.2V3.5Z"
+              stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
+          </svg>
+          <span class="hide-sm">Watchlist</span>
+          <span class="count-badge" id="watchlistCount">0</span>
+        </button>
+
+        <button class="btn-gold" id="surpriseBtn" type="button">
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M10 2.5L11.6 7.4L16.5 9L11.6 10.6L10 15.5L8.4 10.6L3.5 9L8.4 7.4L10 2.5Z" fill="currentColor" />
+          </svg>
+          <span>Surprise Me</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top" class="main-shell">
+    <!-- Hero Search Stage -->
+    <section class="hero container" id="heroStage">
+      <div class="hero__eyebrow">
+        <span class="mono-tag">MOVIE DISCOVERY</span>
+        <span class="dot-sep" aria-hidden="true">•</span>
+        <span class="mono-tag">INTELLIGENT RECOMMENDATIONS</span>
+      </div>
+
+      <h1 class="hero__title">
+        Discover your next film through <em>intelligent recommendations.</em>
+      </h1>
+
+      <!-- FastAPI Movie Query Form -->
+      <div class="search-stage" id="searchStage">
+        <form class="search-box" id="recommendForm" autocomplete="off">
+          <span class="search-box__icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none">
+              <circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="1.8" />
+              <path d="M16.5 16.5L21 21" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+            </svg>
+          </span>
+          <input type="text" id="movieSearchInput" class="search-box__input"
+            placeholder="Search a movie title (e.g. Inception)..." autocomplete="off"
+            aria-label="Movie title" aria-expanded="false" aria-controls="searchDropdown" />
+          <button class="search-box__clear" id="searchClearBtn" type="button" hidden aria-label="Clear input">
+            ✕
+          </button>
+          <kbd class="search-box__kbd" title="Press / or Ctrl+K to focus">/</kbd>
+          <button class="btn-gold search-box__submit" type="submit" aria-label="Recommend">
+            <span class="search-submit-label">Recommend</span>
+            <svg class="search-submit-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M4.5 10H15.5M15.5 10L10.8 5.3M15.5 10L10.8 14.7" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+        </form>
+
+        <div class="search-dropdown" id="searchDropdown" role="listbox" hidden></div>
+
+        <div class="starter-chips" id="starterChips" aria-label="Quick movie suggestions">
+          <span class="starter-chips__label">Try:</span>
+          <button class="chip" data-seed-title="Inception" type="button">Inception</button>
+          <button class="chip" data-seed-title="Interstellar" type="button">Interstellar</button>
+          <button class="chip" data-seed-title="The Dark Knight" type="button">The Dark Knight</button>
+          <button class="chip" data-seed-title="The Matrix" type="button">The Matrix</button>
+          <button class="chip" data-seed-title="Whiplash" type="button">Whiplash</button>
+          <button class="chip" data-seed-title="Mad Max: Fury Road" type="button">Mad Max: Fury Road</button>
+          <button class="chip" data-seed-title="Toy Story" type="button">Toy Story</button>
+          <button class="chip" data-seed-title="Avatar" type="button">Avatar</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- MODE 1: FASTAPI RECOMMENDATIONS -->
+    <section class="panel-section container" id="panelRecommend">
+      <!-- Offline Warning Banner (shown only if FastAPI server isn't reachable) -->
+      <div class="offline-banner" id="offlineBanner" hidden>
+        <div class="offline-banner__text">
+          <strong>FastAPI Backend Offline</strong>
+          <span id="offlineBannerDetail">Start your server with <code>uvicorn main:app --reload</code> and retry.</span>
+        </div>
+        <div class="offline-banner__actions">
+          <button class="btn-gold" id="retryConnectBtn" type="button">Retry Connection</button>
+          <button class="btn-outline" id="openApiConfigBtn" type="button">API URL</button>
+        </div>
+      </div>
+
+      <!-- Active Seed Film Spotlight -->
+      <article class="seed-spotlight" id="seedSpotlight" aria-live="polite"></article>
+
+      <!-- Recent Searches Strip -->
+      <div class="recent-bar" id="recentBar" hidden>
+        <span class="starter-chips__label">Recent:</span>
+        <div class="recent-bar__list" id="recentList"></div>
+      </div>
+
+      <!-- Recommendations Toolbar -->
+      <div class="results-toolbar">
+        <div class="results-toolbar__left">
+          <h2 class="section-heading" id="similarHeading">Recommended Matches</h2>
+          <span class="results-count" id="similarCountPill">Waiting for FastAPI...</span>
+        </div>
+        <div class="results-toolbar__controls">
+          <label class="ctrl-select">
+            <span>Show</span>
+            <select id="recommendLimitSelect" aria-label="Number of movies to recommend">
+              <option value="5">5 movies</option>
+              <option value="10" selected>10 movies</option>
+              <option value="15">15 movies</option>
+              <option value="20">20 movies</option>
+              <option value="25">25 movies</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <!-- Recommendation Grid -->
+      <div class="movie-grid" id="similarGrid"></div>
+    </section>
+
+    <!-- MODE 2: ADD MOVIE TO LIVE MODEL (POST /add-movie) -->
+    <section class="panel-section container" id="panelAdd" hidden>
+      <div class="studio-card studio-card--narrow">
+        <div class="studio-card__head">
+          <div>
+            <span class="mono-tag mono-tag--gold">EXPAND THE KINO COLLECTION</span>
+            <h2 class="studio-card__title">Bring a New Movie to KINO</h2>
+            <p class="studio-card__desc">
+              Enter the movie details below. KINO will analyze its plot and genres to find movies with similar content.
+            </p>
+          </div>
+        </div>
+
+        <form class="add-movie-form" id="addMovieForm">
+          <div class="form-row-2">
+            <div class="form-field">
+              <label class="api-label" for="addTitleInput">Movie Title <span class="label-req">*</span></label>
+              <input type="text" id="addTitleInput" class="vibe-input" placeholder="e.g. Dune: Part Two" required />
+              <p class="field-hint">Enter the official movie title.</p>
+              <div class="title-check" id="addTitleCheckStatus" hidden></div>
+            </div>
+
+            <div class="form-field">
+              <label class="api-label" for="addTaglineInput">Tagline</label>
+              <input type="text" id="addTaglineInput" class="vibe-input" placeholder="e.g. Long live the fighters." />
+              <p class="field-hint">Add a short, memorable line about the movie.</p>
+            </div>
+          </div>
+
+          <div class="form-field">
+            <label class="api-label" for="addOverviewInput">Plot Overview <span class="label-req">*</span></label>
+            <textarea id="addOverviewInput" class="vibe-textarea" rows="4"
+              placeholder="Describe the story, setting, themes, and characters so TF-IDF can compute accurate recommendations..."
+              required></textarea>
+            <p class="field-hint">Describe the movie's storyline, characters, and themes.</p>
+          </div>
+
+          <div class="form-field">
+            <label class="api-label" for="addGenresInput">Genres</label>
+            <input type="text" id="addGenresInput" class="vibe-input"
+              placeholder="e.g. Science Fiction, Adventure, Drama" />
+            <p class="field-hint">Type comma-separated genres or click the quick pills below to toggle.</p>
+            <div class="genre-quick-pills" id="addGenreQuickPills" aria-label="Quick select genres">
+              <button class="filter-pill" data-add-genre="Action" type="button">Action</button>
+              <button class="filter-pill" data-add-genre="Adventure" type="button">Adventure</button>
+              <button class="filter-pill" data-add-genre="Animation" type="button">Animation</button>
+              <button class="filter-pill" data-add-genre="Comedy" type="button">Comedy</button>
+              <button class="filter-pill" data-add-genre="Crime" type="button">Crime</button>
+              <button class="filter-pill" data-add-genre="Drama" type="button">Drama</button>
+              <button class="filter-pill" data-add-genre="Fantasy" type="button">Fantasy</button>
+              <button class="filter-pill" data-add-genre="Horror" type="button">Horror</button>
+              <button class="filter-pill" data-add-genre="Mystery" type="button">Mystery</button>
+              <button class="filter-pill" data-add-genre="Romance" type="button">Romance</button>
+              <button class="filter-pill" data-add-genre="Science Fiction" type="button">Science Fiction</button>
+              <button class="filter-pill" data-add-genre="Thriller" type="button">Thriller</button>
+            </div>
+          </div>
+
+          <div class="add-movie-form__footer">
+            <div class="add-movie-form__meta">
+              <span class="mono-tag" id="addMovieStatus">Ready to send to FastAPI</span>
+              <label class="ctrl-select">
+                <span>Recommend</span>
+                <select id="addRecommendLimitSelect" aria-label="Number of recommendations after adding">
+                  <option value="5">5 movies</option>
+                  <option value="10" selected>10 movies</option>
+                  <option value="15">15 movies</option>
+                  <option value="20">20 movies</option>
+                  <option value="25">25 movies</option>
+                </select>
+              </label>
+            </div>
+            <button class="btn-gold btn-gold--lg" id="addMovieSubmitBtn" type="submit">Add Movie &amp;
+              Recommend</button>
+          </div>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer container">
+    <div class="footer__card">
+      <div class="footer__title">KINO — Cinema Discovery Engine</div>
+      <p class="footer__desc">Discover movies through plot-based content similarity.</p>
+      <div class="footer__meta">
+        <span>Powered by FastAPI</span>
+        <span>TF-IDF + Cosine Similarity</span>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Movie Detail Modal -->
+  <div class="modal-backdrop" id="movieModal" hidden role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-card">
+      <button class="modal-close" id="modalCloseBtn" type="button" aria-label="Close modal">✕</button>
+      <div class="modal-body" id="modalBody"></div>
+    </div>
+  </div>
+
+  <!-- FastAPI Connection Modal -->
+  <div class="modal-backdrop" id="apiModal" hidden role="dialog" aria-modal="true" aria-labelledby="apiModalTitle">
+    <div class="modal-card modal-card--compact">
+      <button class="modal-close" id="apiModalCloseBtn" type="button" aria-label="Close settings">✕</button>
+      <div class="api-modal-body">
+        <span class="mono-tag mono-tag--gold">FASTAPI ENDPOINT SETTINGS</span>
+        <h2 id="apiModalTitle" class="api-modal__title">FastAPI Backend (<code>main.py</code>)</h2>
+        <p class="api-modal__desc">
+          All recommendations and movie additions talk directly to your FastAPI server (<code>GET /</code>,
+          <code>GET /recommend/{movie_name}</code>, <code>POST /add-movie</code>). Run
+          <code>uvicorn main:app --reload</code> in your project folder.
+        </p>
+
+        <div class="api-form">
+          <label class="api-label" for="apiBaseInput">FastAPI Base URL</label>
+          <div class="api-input-row">
+            <input type="url" id="apiBaseInput" class="api-input" value="http://127.0.0.1:8000" />
+            <button class="btn-gold" id="apiTestBtn" type="button">Test &amp; Save</button>
+          </div>
+        </div>
+
+        <div class="api-status-box" id="apiDiagnosticBox"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Watchlist Slide-Over Drawer -->
+  <div class="drawer-backdrop" id="watchlistDrawer" hidden>
+    <aside class="drawer" role="dialog" aria-modal="true" aria-label="Saved Watchlist">
+      <div class="drawer__head">
+        <div>
+          <span class="mono-tag mono-tag--gold">PERSONAL QUEUE</span>
+          <h2 class="drawer__title">Your Watchlist</h2>
+        </div>
+        <button class="modal-close modal-close--inline" id="watchlistCloseBtn" type="button"
+          aria-label="Close watchlist">✕</button>
+      </div>
+
+      <div class="drawer__actions" id="watchlistActions"></div>
+      <div class="drawer__list" id="watchlistList"></div>
+    </aside>
+  </div>
+
+  <!-- Toast Stack -->
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+
+</html>
