@@ -1,8 +1,14 @@
+import os
+
 from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from model_utility import recommend, add_movie, find_existing_title
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+WEB_DIR = os.path.join(BASE_DIR, "web")
 
 app = FastAPI(title="KINO Movie Recommendation API")
 
@@ -23,8 +29,8 @@ class MovieInput(BaseModel):
     n: int = 10
 
 
-@app.get("/")
-def home():
+@app.get("/health")
+def health():
     return {
         "message": "KINO Movie Recommendation API is running"
     }
@@ -95,3 +101,8 @@ def create_movie(movie: MovieInput):
         "movie": movie.title.strip(),
         "recommendations": recommend(movie.title.strip(), n=count)
     }
+
+
+# Serve frontend studio after API routes so API endpoints keep priority
+if os.path.isdir(WEB_DIR):
+    app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="frontend")

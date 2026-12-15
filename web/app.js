@@ -1,7 +1,10 @@
 (() => {
   "use strict";
 
-  const DEFAULT_API_BASE = "http://127.0.0.1:8000";
+  const DEFAULT_API_BASE =
+    window.location.protocol.startsWith("http") && window.location.port !== "5500"
+      ? window.location.origin
+      : "http://127.0.0.1:8000";
   const STORAGE_KEYS = {
     apiBase: "kino_api_base_v1",
     limit: "kino_rec_limit_v1",
@@ -208,9 +211,9 @@
   async function checkApiHealth(baseUrl = state.apiBase) {
     const clean = (baseUrl || DEFAULT_API_BASE).replace(/\/+$/, "");
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2500);
+    const timer = setTimeout(() => controller.abort(), 5000);
     try {
-      const res = await fetch(`${clean}/`, { signal: controller.signal });
+      const res = await fetch(`${clean}/health`, { signal: controller.signal });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const payload = await res.json();
       state.apiBase = clean;
