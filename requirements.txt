@@ -1,8 +1,16 @@
+# KINO Movie Recommendation API — Runtime Dependencies
+# Requires Python >= 3.12 (verified manylinux x86_64 binary wheels on 3.12, 3.13, and 3.14)
+
+# Web API & ASGI Server
 fastapi==0.138.2
 uvicorn[standard]==0.49.0
 pydantic==2.13.4
+
+# ML & Data Processing
 pandas==3.0.3
 numpy==2.5.0
 scipy==1.18.1
 scikit-learn==1.9.1
+
+# NLP Preprocessing
 nltk==3.10.4
