@@ -27,6 +27,7 @@
 <p align="center">
   <a href="https://kino-movie-recommender.onrender.com/">Live Demo</a> •
   <a href="#-overview">Overview</a> •
+  <a href="#-video-demo">Video Demo</a> •
   <a href="#-screenshots">Screenshots</a> •
   <a href="#-architecture--ml-pipeline">Architecture</a> •
   <a href="#-project-file-structure">File Structure</a> •
@@ -55,6 +56,34 @@ Unlike static recommendation notebooks, KINO supports **runtime model expansion*
 | **Smart Duplicate Guard** | `GET /check-movie/{movie_name}` performs case- and whitespace-insensitive title lookup (`_NORM_TITLE_MAP`) before allowing ingestion. |
 | **Cinema Studio Frontend** | Zero-build `web/` SPA featuring `Plus Jakarta Sans`, `Instrument Serif`, and `JetBrains Mono` typography, glassmorphic navigation, `/` & `Ctrl+K` quick search, and Watchlist drawer. |
 | **Automatic Poster & Plot Enrichment** | Concurrent client-side Wikipedia MediaWiki API queue (`4` workers + `localStorage` caching) with procedural gradient poster fallbacks when artwork is unavailable. |
+
+---
+
+## ◈ Video Demo
+
+Watch the **41-second end-to-end walkthrough** ([`assets/kino-linkedin-demo.mp4`](assets/kino-linkedin-demo.mp4)) showcasing fuzzy autocomplete search, live TF-IDF cosine recommendations, film modal & Watchlist sync, and runtime movie ingestion without retraining.
+
+<div align="center">
+
+<video src="assets/kino-linkedin-demo.mp4" controls width="100%" poster="assets/kino-hero.png"></video>
+
+[![Watch Demo Video](https://img.shields.io/badge/Watch_Demo_Video-41s_MP4_Walkthrough-08090E?style=for-the-badge&labelColor=10121B&color=F5B451)](assets/kino-linkedin-demo.mp4)
+
+<p align="center">
+  <sub><strong>Video File:</strong> <a href="assets/kino-linkedin-demo.mp4"><code>assets/kino-linkedin-demo.mp4</code></a> · Duration: <code>0:41</code></sub>
+</p>
+
+</div>
+
+### Walkthrough Highlights
+
+| Timestamp | Feature Demonstrated | Technical Path |
+| :--- | :--- | :--- |
+| `0:00 – 0:04` | **Instant Fuzzy Search** across 4,773 indexed films (`Interstellar`) | FastAPI fuzzy autocomplete & seed lookup |
+| `0:04 – 0:12` | **Top-10 Recommendations** via 50k TF-IDF cosine similarity | `GET /recommend/{title}` · `linear_kernel` |
+| `0:12 – 0:20` | **Film Detail Modal & Watchlist Sync** (`Gattaca`) | Wikipedia poster queue + `localStorage` |
+| `0:20 – 0:34` | **Live Duplicate Check & New Film Ingestion** (`Dune: Part Two`) | `GET /check-movie` + `POST /add-movie` |
+| `0:34 – 0:41` | **Instant Sparse Vector Recommendations** (no full retrain) | NLTK + `scipy.sparse.vstack` persisted live |
 
 ---
 
@@ -157,12 +186,13 @@ Movie_Recommdation_system/
 │   ├── index.html                  # Semantic UI shell, modals, Watchlist drawer & fonts
 │   ├── styles.css                  # Dark cinema theme, glassmorphism, animations & responsive grid
 │   └── app.js                      # FastAPI client, live title check, Wikipedia queue & localStorage
-├── assets/                         # README visual assets & captured project screenshots
+├── assets/                         # README visual assets, screenshots & demo video
 │   ├── banner.svg                  # Custom vector hero banner for README
 │   ├── kino-hero.png               # Discovery hero & seed spotlight screenshot
 │   ├── kino-recommendations.png    # Top-N TF-IDF recommendation grid screenshot
 │   ├── kino-add-movie.png          # Add Movie Studio form & live title validation screenshot
-│   └── kino-movie-modal.png        # Film detail modal & Watchlist state screenshot
+│   ├── kino-movie-modal.png        # Film detail modal & Watchlist state screenshot
+│   └── kino-linkedin-demo.mp4      # 41-second end-to-end walkthrough demo video
 ├── LICENSE                         # MIT License
 └── README.md                       # Project documentation
 ```
